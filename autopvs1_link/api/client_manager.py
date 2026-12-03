@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 import structlog
 
 from autopvs1_link.api.autopvs1_client import AutoPVS1Client
+from autopvs1_link.api.variant_recoder import close_recoder_client
 from autopvs1_link.config import settings
 
 logger = structlog.get_logger()
@@ -36,8 +37,10 @@ class ClientManager:
         self._initialized = True
         self._client: AutoPVS1Client | None = None
         self._client_lock = asyncio.Lock()
+        self._rate_limit_lock = asyncio.Lock()
         self._shutdown_event = asyncio.Event()
         self._last_request_time = 0.0
+        self._next_allowed = 0.0
         # Sourced from settings so AUTOPVS1_LINK_API_RATE_LIMIT_DELAY
         # actually controls the applied floor (previously hard-coded to
         # 1.0, which diverged silently when the env var was tuned). The
@@ -74,11 +77,13 @@ class ClientManager:
 
     async def _rate_limit(self) -> None:
         """Simple rate limiting to be respectful to the AutoPVS1 service."""
-        current_time = time.time()
-        time_since_last = current_time - self._last_request_time
+        async with self._rate_limit_lock:
+            now = time.monotonic()
+            slot = max(now, self._next_allowed)
+            self._next_allowed = slot + self._request_delay
 
-        if time_since_last < self._request_delay:
-            wait_time = self._request_delay - time_since_last
+        wait_time = slot - now
+        if wait_time > 0:
             logger.debug("Rate limiting: waiting", wait_time=wait_time)
             await asyncio.sleep(wait_time)
 
@@ -143,3 +148,4 @@ async def shutdown_clients() -> None:
     if _client_manager:
         await _client_manager.shutdown()
         _client_manager = None
+    await close_recoder_client()

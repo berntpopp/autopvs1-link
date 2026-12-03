@@ -1470,19 +1470,16 @@ async def test_get_server_health_check_upstream_true_probes_and_reports_reachabl
     class _FakeResp:
         status_code = 200
 
-    class _FakeClient:
-        def __init__(self, *args, **kwargs) -> None:
-            self.aclose_called = False
-
-        async def __aenter__(self) -> _FakeClient:
-            return self
-
-        async def __aexit__(self, *args) -> None:
-            self.aclose_called = True
-
+    class _FakeHTTPClient:
         async def request(self, method: str, url: str, **kwargs) -> _FakeResp:
             self.requested_url = url
+            self.requested_timeout = kwargs.get("timeout")
             return _FakeResp()
+
+    fake_http = _FakeHTTPClient()
+    fake_managed = mocker.MagicMock(client=fake_http)
+    fake_manager = mocker.MagicMock()
+    fake_manager.get_client = AsyncMock(return_value=fake_managed)
 
     monkeypatch.setattr(settings.api, "egress_mode", "allowlist")
     monkeypatch.setattr(
@@ -1490,7 +1487,10 @@ async def test_get_server_health_check_upstream_true_probes_and_reports_reachabl
         "allowed_upstream_origins",
         "https://autopvs1.bgi.com",
     )
-    mocker.patch("autopvs1_link.mcp.tools.health_tool.httpx.AsyncClient", _FakeClient)
+    mocker.patch(
+        "autopvs1_link.mcp.tools.health_tool.get_client_manager",
+        AsyncMock(return_value=fake_manager),
+    )
 
     mcp = build_mcp_server()
     result = await mcp.call_tool("get_server_health", {"check_upstream": True})
@@ -1500,6 +1500,7 @@ async def test_get_server_health_check_upstream_true_probes_and_reports_reachabl
     assert data["upstream_checked"] is True
     assert data["upstream_reachable"] is True
     assert data["upstream_status"] == "reachable"
+    assert fake_http.requested_timeout == 3.0
 
 
 @pytest.mark.asyncio
@@ -1514,17 +1515,13 @@ async def test_get_server_health_check_upstream_true_reports_unreachable_on_time
     ``data.upstream_reachable`` without parsing exception text.
     """
 
-    class _FakeClient:
-        def __init__(self, *args, **kwargs) -> None: ...
-
-        async def __aenter__(self) -> _FakeClient:
-            return self
-
-        async def __aexit__(self, *args) -> None:
-            return None
-
+    class _FakeHTTPClient:
         async def request(self, method: str, url: str, **kwargs):
             raise httpx.TimeoutException("probe timed out")
+
+    fake_managed = mocker.MagicMock(client=_FakeHTTPClient())
+    fake_manager = mocker.MagicMock()
+    fake_manager.get_client = AsyncMock(return_value=fake_managed)
 
     monkeypatch.setattr(settings.api, "egress_mode", "allowlist")
     monkeypatch.setattr(
@@ -1532,7 +1529,10 @@ async def test_get_server_health_check_upstream_true_reports_unreachable_on_time
         "allowed_upstream_origins",
         "https://autopvs1.bgi.com",
     )
-    mocker.patch("autopvs1_link.mcp.tools.health_tool.httpx.AsyncClient", _FakeClient)
+    mocker.patch(
+        "autopvs1_link.mcp.tools.health_tool.get_client_manager",
+        AsyncMock(return_value=fake_manager),
+    )
 
     mcp = build_mcp_server()
     result = await mcp.call_tool("get_server_health", {"check_upstream": True})

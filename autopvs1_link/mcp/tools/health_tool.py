@@ -8,6 +8,7 @@ import httpx
 from fastmcp import FastMCP
 from pydantic import BaseModel, Field
 
+from autopvs1_link.api.client_manager import get_client_manager
 from autopvs1_link.api.egress import EgressDeniedError, guarded_request
 from autopvs1_link.config import settings
 from autopvs1_link.mcp.annotations import READ_ONLY_CLOSED_WORLD
@@ -51,13 +52,15 @@ async def _probe_upstream() -> tuple[bool, UpstreamStatus]:
     """
     url = settings.api.base_url
     try:
-        async with httpx.AsyncClient(timeout=_UPSTREAM_PROBE_TIMEOUT_SECONDS) as client:
-            response = await guarded_request(
-                client,
-                settings.api.egress_policy,
-                "HEAD",
-                url,
-            )
+        client_manager = await get_client_manager()
+        managed = await client_manager.get_client()
+        response = await guarded_request(
+            managed.client,
+            settings.api.egress_policy,
+            "HEAD",
+            url,
+            timeout=_UPSTREAM_PROBE_TIMEOUT_SECONDS,
+        )
     except EgressDeniedError, httpx.TimeoutException, httpx.RequestError, httpx.HTTPError:
         return False, "unreachable"
     # Any HTTP response code proves the host is up; 5xx still means we

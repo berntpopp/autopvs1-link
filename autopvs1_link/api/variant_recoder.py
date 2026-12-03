@@ -214,6 +214,23 @@ class VariantRecoderClient:
 
     def __init__(self, timeout_seconds: float = _RECODER_TIMEOUT_SECONDS) -> None:
         self._timeout = timeout_seconds
+        self._client: httpx.AsyncClient | None = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        """Lazily create and reuse a single bounded AsyncClient."""
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                timeout=self._timeout,
+                follow_redirects=False,
+                limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
+            )
+        return self._client
+
+    async def close(self) -> None:
+        """Close the persistent HTTP client if initialized."""
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
 
     async def recode(self, input_id: str, genome_build: str) -> list[RecoderCandidate]:
         """Resolve ``input_id`` (rsID or HGVS) to canonical SPDI candidates.
@@ -235,15 +252,15 @@ class VariantRecoderClient:
             f"{host}/variant_recoder/human/{encoded_id}"
             "?vcf_string=1&fields=id,spdi,vcf_string&content-type=application/json"
         )
+        client = self._get_client()
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                response = await guarded_request(
-                    client,
-                    settings.api.egress_policy,
-                    "GET",
-                    url,
-                    headers={"Accept": "application/json"},
-                )
+            response = await guarded_request(
+                client,
+                settings.api.egress_policy,
+                "GET",
+                url,
+                headers={"Accept": "application/json"},
+            )
         except httpx.TimeoutException as exc:
             logger.warning("Recoder timeout", input_id=input_id, build=genome_build)
             raise RecoderUnavailableError(
@@ -312,3 +329,11 @@ def get_recoder_client() -> VariantRecoderClient:
     if _default_client is None:
         _default_client = VariantRecoderClient()
     return _default_client
+
+
+async def close_recoder_client() -> None:
+    """Close and reset the process-wide singleton recoder client."""
+    global _default_client
+    if _default_client is not None:
+        await _default_client.close()
+        _default_client = None

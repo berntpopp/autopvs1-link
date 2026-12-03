@@ -6,6 +6,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.3.3] - 2026-12-03
+
+### Fixed
+
+- Offload synchronous BeautifulSoup/lxml HTML parsing in `AutoPVS1Client` to worker threads via `asyncio.to_thread` so parsing no longer blocks the event loop.
+- Serialize concurrent callers in `ClientManager._rate_limit` using an `asyncio.Lock` and monotonic slot reservation.
+- Reuse a bounded `httpx.AsyncClient` (`follow_redirects=False`) in `VariantRecoderClient` and close it in `shutdown_clients()`; reuse the managed HTTP client for `get_server_health` upstream probes.
+
+### Changed
+
+- Refresh the pinned `python:3.14-slim` base image digest in `docker/Dockerfile`.
+- Re-vendor fleet conformance gates (`behaviour.py` validates `untrusted_text` UTC-Z `retrieved_at`; `conformance.py` checks foreign `Origin` rejection on POST/OPTIONS).
+- Remove legacy `docker.yml` and `release.yml` workflows, add `make lint-all`, split CI into static checks + single coverage test run, pin/cache `uv` in `conformance.yml`, and set timeouts in `security.yml`.
+
 ## [4.3.2] - 2026-11-26
 
 ### Fixed

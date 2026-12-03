@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 
 import httpx
@@ -71,7 +72,9 @@ class AutoPVS1Client:
                 max_attempts=settings.api.max_retries,
                 base_delay=settings.api.retry_delay,
             )
-            soup = BeautifulSoup(response.text, "lxml")
+            return await asyncio.to_thread(
+                self._parse_variant_html, response.text, genome_build, variant_id
+            )
         except Exception as e:
             # ``error_type`` only: str(e) can embed the variant-bearing upstream
             # URL (e.g. httpx.HTTPStatusError), which is GDPR Art. 9 data.
@@ -83,8 +86,6 @@ class AutoPVS1Client:
                 error_type=type(e).__name__,
             )
             raise
-
-        return self._build_variant_data(soup, genome_build, variant_id)
 
     async def search_variants(
         self, query: str, genome_version: str = "hg19"
@@ -106,7 +107,9 @@ class AutoPVS1Client:
                 max_attempts=settings.api.max_retries,
                 base_delay=settings.api.retry_delay,
             )
-            soup = BeautifulSoup(response.text, "lxml")
+            results = await asyncio.to_thread(
+                self._parse_search_html, response.text, genome_version
+            )
         except Exception as e:
             logger.error(
                 "Failed to search variants",
@@ -117,7 +120,6 @@ class AutoPVS1Client:
             )
             raise
 
-        results = autopvs1_parsers.parse_search_results(soup, genome_version)
         return AutoPVS1SearchResults(query=query, genome_version=genome_version, results=results)
 
     async def search_with_redirect_detection(
@@ -208,7 +210,9 @@ class AutoPVS1Client:
                 max_attempts=settings.api.max_retries,
                 base_delay=settings.api.retry_delay,
             )
-            soup = BeautifulSoup(response.text, "lxml")
+            return await asyncio.to_thread(
+                self._parse_cnv_html, response.text, genome_build, cnv_id
+            )
         except Exception as e:
             logger.error(
                 "Failed to fetch CNV data",
@@ -219,6 +223,16 @@ class AutoPVS1Client:
             )
             raise
 
+    def _parse_variant_html(self, html: str, genome_build: str, variant_id: str) -> AutoPVS1Data:
+        soup = BeautifulSoup(html, "lxml")
+        return self._build_variant_data(soup, genome_build, variant_id)
+
+    def _parse_search_html(self, html: str, genome_version: str) -> list[SearchResult]:
+        soup = BeautifulSoup(html, "lxml")
+        return autopvs1_parsers.parse_search_results(soup, genome_version)
+
+    def _parse_cnv_html(self, html: str, genome_build: str, cnv_id: str) -> AutoPVS1CNVData:
+        soup = BeautifulSoup(html, "lxml")
         return AutoPVS1CNVData(
             genome_build=genome_build,
             cnv_info=autopvs1_parsers.parse_cnv_info(soup, cnv_id),
@@ -319,9 +333,11 @@ class AutoPVS1Client:
     ) -> EnhancedSearchResults:
         """Handle redirect to variant page by parsing variant data."""
         genome_build, variant_id = extract_variant_from_redirect_url(final_url)
-        soup = BeautifulSoup(response.text, "lxml")
-        variant_data = self._build_variant_data(
-            soup, genome_build or genome_version, variant_id or "unknown"
+        variant_data = await asyncio.to_thread(
+            self._parse_variant_html,
+            response.text,
+            genome_build or genome_version,
+            variant_id or "unknown",
         )
         redirect_info = RedirectInfo(
             original_url=original_url,
@@ -347,8 +363,7 @@ class AutoPVS1Client:
         final_url: str,
     ) -> EnhancedSearchResults:
         """Handle normal search results page."""
-        soup = BeautifulSoup(response.text, "lxml")
-        results = autopvs1_parsers.parse_search_results(soup, genome_version)
+        results = await asyncio.to_thread(self._parse_search_html, response.text, genome_version)
         search_results = AutoPVS1SearchResults(
             query=query, genome_version=genome_version, results=results
         )
