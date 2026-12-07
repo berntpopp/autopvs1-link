@@ -6,6 +6,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.3.5] - 2026-12-07
+
+### Changed
+
+- Release workflow passes a logged waiver for the deployed Compose overlay gate (Deploy Contract v1 migration pending). v4.3.4 was tagged but not published: the release workflow stopped at that gate.
+
 ## [4.3.4] - 2026-12-07
 
 ### Fixed
