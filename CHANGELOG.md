@@ -6,6 +6,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Fail fast while AutoPVS1 is unreachable (#202): after a call fails to connect (retries spent) or a `get_server_health(check_upstream=true)` probe cannot connect, calls skip the upstream for 60 s and return `upstream_unavailable` (retryable) at once. Any successful response or probe clears the mark.
+- Cap the upstream connect timeout at 5 s (read timeout stays `request_timeout`), so a dead route costs about 18 s over three attempts (5 + 1 + 5 + 2 + 5) instead of 93 s.
+
 ## [4.3.3] - 2026-12-03
 
 ### Fixed

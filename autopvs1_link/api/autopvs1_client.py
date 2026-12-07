@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 
 import httpx
 import structlog
@@ -35,6 +36,16 @@ logger = structlog.get_logger()
 
 HGVS_PATTERNS = autopvs1_validation.HGVS_PATTERNS
 
+# After a call fails to connect (retries spent) or a health probe fails, skip the
+# upstream for this long and fail at once instead of waiting out the timeouts (#202).
+UPSTREAM_DOWN_TTL_SECONDS = 60.0
+# A dead route never answers the SYN; do not spend the full read timeout on it.
+CONNECT_TIMEOUT_SECONDS = 5.0
+
+
+class UpstreamDownError(httpx.RequestError):
+    """AutoPVS1 failed to connect recently; not retried, maps to upstream_unavailable."""
+
 
 class AutoPVS1Client:
     """A client for scraping data from autopvs1.bgi.com."""
@@ -43,12 +54,39 @@ class AutoPVS1Client:
         self.base_url = settings.api.base_url
         self.policy = settings.api.egress_policy
         headers = {"User-Agent": settings.api.user_agent}
+        self._down_until = 0.0
         self.client = httpx.AsyncClient(
-            timeout=settings.api.request_timeout,
+            timeout=httpx.Timeout(settings.api.request_timeout, connect=CONNECT_TIMEOUT_SECONDS),
             headers=headers,
             follow_redirects=False,
             limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
         )
+
+    def mark_upstream(self, reachable: bool) -> None:
+        """Record the latest reachability result for the fail-fast gate."""
+        self._down_until = 0.0 if reachable else time.monotonic() + UPSTREAM_DOWN_TTL_SECONDS
+
+    async def _fetch(self, url: str, params: dict[str, str] | None = None) -> httpx.Response:
+        """GET with retries, failing fast while the upstream is marked down."""
+        if time.monotonic() < self._down_until:
+            raise UpstreamDownError("AutoPVS1 upstream unreachable on a recent attempt")
+
+        async def _once() -> httpx.Response:
+            resp = await guarded_request(self.client, self.policy, "GET", url, params=params)
+            resp.raise_for_status()
+            return resp
+
+        try:
+            response = await async_retry(
+                _once,
+                max_attempts=settings.api.max_retries,
+                base_delay=settings.api.retry_delay,
+            )
+        except httpx.ConnectError, httpx.ConnectTimeout:
+            self.mark_upstream(False)
+            raise
+        self.mark_upstream(True)
+        return response
 
     async def get_variant_data(self, genome_build: str, variant_id: str) -> AutoPVS1Data:
         """Scrape PVS1 data for a specific variant with enhanced error handling."""
@@ -61,17 +99,7 @@ class AutoPVS1Client:
         )
 
         try:
-
-            async def _fetch_variant() -> httpx.Response:
-                resp = await guarded_request(self.client, self.policy, "GET", url)
-                resp.raise_for_status()
-                return resp
-
-            response = await async_retry(
-                _fetch_variant,
-                max_attempts=settings.api.max_retries,
-                base_delay=settings.api.retry_delay,
-            )
+            response = await self._fetch(url)
             return await asyncio.to_thread(
                 self._parse_variant_html, response.text, genome_build, variant_id
             )
@@ -96,17 +124,7 @@ class AutoPVS1Client:
         logger.info("Searching variants", query=query, genome_version=genome_version, url=url)
 
         try:
-
-            async def _search_request() -> httpx.Response:
-                resp = await guarded_request(self.client, self.policy, "GET", url, params=params)
-                resp.raise_for_status()
-                return resp
-
-            response = await async_retry(
-                _search_request,
-                max_attempts=settings.api.max_retries,
-                base_delay=settings.api.retry_delay,
-            )
+            response = await self._fetch(url, params)
             results = await asyncio.to_thread(
                 self._parse_search_html, response.text, genome_version
             )
@@ -139,17 +157,7 @@ class AutoPVS1Client:
         )
 
         try:
-
-            async def _enhanced_search_request() -> httpx.Response:
-                resp = await guarded_request(self.client, self.policy, "GET", url, params=params)
-                resp.raise_for_status()
-                return resp
-
-            response = await async_retry(
-                _enhanced_search_request,
-                max_attempts=settings.api.max_retries,
-                base_delay=settings.api.retry_delay,
-            )
+            response = await self._fetch(url, params)
             final_url = str(response.url)
 
             if response.history and "/variant/" in final_url:
@@ -199,17 +207,7 @@ class AutoPVS1Client:
         logger.info("Fetching CNV data", url=url, genome_build=genome_build, cnv_id=cnv_id)
 
         try:
-
-            async def _fetch_cnv() -> httpx.Response:
-                resp = await guarded_request(self.client, self.policy, "GET", url)
-                resp.raise_for_status()
-                return resp
-
-            response = await async_retry(
-                _fetch_cnv,
-                max_attempts=settings.api.max_retries,
-                base_delay=settings.api.retry_delay,
-            )
+            response = await self._fetch(url)
             return await asyncio.to_thread(
                 self._parse_cnv_html, response.text, genome_build, cnv_id
             )

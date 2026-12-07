@@ -51,9 +51,9 @@ async def _probe_upstream() -> tuple[bool, UpstreamStatus]:
     and either still proves the host is up.
     """
     url = settings.api.base_url
+    client_manager = await get_client_manager()
+    managed = await client_manager.get_client()
     try:
-        client_manager = await get_client_manager()
-        managed = await client_manager.get_client()
         response = await guarded_request(
             managed.client,
             settings.api.egress_policy,
@@ -61,16 +61,22 @@ async def _probe_upstream() -> tuple[bool, UpstreamStatus]:
             url,
             timeout=_UPSTREAM_PROBE_TIMEOUT_SECONDS,
         )
+    except httpx.ConnectError, httpx.ConnectTimeout:
+        managed.mark_upstream(False)  # feeds the fail-fast gate (#202)
+        return False, "unreachable"
     except EgressDeniedError, httpx.TimeoutException, httpx.RequestError, httpx.HTTPError:
         return False, "unreachable"
-    # Any HTTP response code proves the host is up; 5xx still means we
-    # reached the server but it's degraded — surface as reachable so the
-    # caller can still distinguish "AutoPVS1-Link can connect" from
-    # "AutoPVS1-Link cannot connect" without us second-guessing upstream
-    # health.
-    if 200 <= response.status_code < 600:
-        return True, "reachable"
-    return False, "unreachable"
+    else:
+        # Any HTTP response code proves the host is up; 5xx still means we
+        # reached the server but it's degraded — surface as reachable so the
+        # caller can still distinguish "AutoPVS1-Link can connect" from
+        # "AutoPVS1-Link cannot connect" without us second-guessing upstream
+        # health.
+        reachable = 200 <= response.status_code < 600
+    if not reachable:
+        return False, "unreachable"
+    managed.mark_upstream(True)
+    return True, "reachable"
 
 
 def register(mcp: FastMCP) -> None:
