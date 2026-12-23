@@ -57,6 +57,18 @@ UPSTREAM_DURATION = Histogram(
 )
 
 
+def _route_label(request: Request) -> str:
+    """Matched route template; never the raw path.
+
+    A raw path would mint one series per variant ID (unbounded memory) and publish
+    those IDs on /metrics.
+    """
+    path = getattr(request.scope.get("route"), "path", None)
+    if path:
+        return str(path)
+    return "/mcp" if request.scope.get("path") == "/mcp" else "<unmatched>"
+
+
 class _MetricsMiddleware(BaseHTTPMiddleware):
     async def dispatch(
         self,
@@ -65,13 +77,16 @@ class _MetricsMiddleware(BaseHTTPMiddleware):
     ) -> StarletteResponse:
         HTTP_IN_FLIGHT.inc()
         start = time.perf_counter()
-        route = request.scope.get("path", "<unknown>")
         try:
             response = await call_next(request)
-            HTTP_REQUESTS.labels(request.method, route, str(response.status_code)).inc()
+            HTTP_REQUESTS.labels(
+                request.method, _route_label(request), str(response.status_code)
+            ).inc()
             return response
         finally:
-            HTTP_DURATION.labels(request.method, route).observe(time.perf_counter() - start)
+            HTTP_DURATION.labels(request.method, _route_label(request)).observe(
+                time.perf_counter() - start
+            )
             HTTP_IN_FLIGHT.dec()
 
 

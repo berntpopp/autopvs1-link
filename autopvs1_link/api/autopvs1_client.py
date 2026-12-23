@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from collections.abc import Awaitable, Callable
 
 import httpx
 import structlog
@@ -50,7 +51,9 @@ class UpstreamDownError(httpx.RequestError):
 class AutoPVS1Client:
     """A client for scraping data from autopvs1.bgi.com."""
 
-    def __init__(self) -> None:
+    def __init__(self, throttle: Callable[[], Awaitable[None]] | None = None) -> None:
+        """``throttle`` is awaited before every upstream attempt (the rate limit)."""
+        self._throttle = throttle
         self.base_url = settings.api.base_url
         self.policy = settings.api.egress_policy
         headers = {"User-Agent": settings.api.user_agent}
@@ -72,6 +75,10 @@ class AutoPVS1Client:
             raise UpstreamDownError("AutoPVS1 upstream unreachable on a recent attempt")
 
         async def _once() -> httpx.Response:
+            if self._throttle is not None:
+                # A denied destination must fail at once, not after waiting for a slot.
+                self.policy.require_allowed(url)
+                await self._throttle()
             resp = await guarded_request(self.client, self.policy, "GET", url, params=params)
             resp.raise_for_status()
             return resp
@@ -79,7 +86,7 @@ class AutoPVS1Client:
         try:
             response = await async_retry(
                 _once,
-                max_attempts=settings.api.max_retries,
+                max_attempts=max(1, settings.api.max_retries),
                 base_delay=settings.api.retry_delay,
             )
         except httpx.ConnectError, httpx.ConnectTimeout:

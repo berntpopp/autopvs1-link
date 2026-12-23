@@ -110,7 +110,7 @@ class RecoderNotFoundError(RecoderError):
 class RecoderUnavailableError(RecoderError):
     """Recoder is unreachable, rate-limited, or returned a 5xx.
 
-    Includes httpx network errors, timeouts, 429 (rate limit), and 5xx.
+    Includes httpx network errors, timeouts, 401/403/408/429, and 5xx.
     Mapped to ``error.code=external_resolver_unavailable`` (retryable).
     """
 
@@ -238,7 +238,7 @@ class VariantRecoderClient:
         Raises :class:`RecoderNotFoundError` for inputs Ensembl rejects as
         unknown / unparseable (HTTP 400 with a 'not found' / 'unable to
         parse' body). Raises :class:`RecoderUnavailableError` for network
-        failures, timeouts, 429 (rate limit), and 5xx responses.
+        failures, timeouts, 401/403/408/429, and 5xx responses.
 
         Returns ``[]`` only when Ensembl returns 200 with an empty array
         — exceedingly rare in practice; treated by callers as
@@ -300,12 +300,14 @@ class VariantRecoderClient:
                     f"as a known rsID or parseable HGVS notation."
                 )
             raise RecoderNotFoundError(f"Ensembl Variant Recoder rejected {input_id!r} as invalid.")
-        if response.status_code == 429 or response.status_code >= 500:
+        # 401/403: Ensembl refuses this server (e.g. a volume block); 408: timeout.
+        # None of these says anything about the input, so never "not found".
+        if response.status_code in (401, 403, 408, 429) or response.status_code >= 500:
             raise RecoderUnavailableError(
                 f"Variant Recoder returned HTTP {response.status_code} resolving {input_id!r}"
             )
         if response.status_code != 200:
-            # 4xx other than 400/429: treat as not_found rather than
+            # Any other 4xx: treat as not_found rather than
             # transient. Callers should not retry malformed-id 4xx.
             raise RecoderNotFoundError(
                 f"Variant Recoder returned HTTP {response.status_code} for {input_id!r}"

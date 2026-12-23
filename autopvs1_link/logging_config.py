@@ -120,15 +120,9 @@ def configure_logging() -> None:
     ]
 
     if settings.logging.json_format:
-        try:
-            import orjson
-
-            processors.append(structlog.processors.JSONRenderer(serializer=orjson.dumps))
-        except ImportError:
-            # Fallback to standard JSON if orjson not available
-            processors.append(structlog.processors.JSONRenderer())
+        processors.append(structlog.processors.JSONRenderer())
     else:
-        # Emit ANSI colors only to an interactive terminal. When stdout is
+        # Emit ANSI colors only to an interactive terminal. When stderr is
         # captured (tests) or redirected to a file / log aggregator, colors add
         # ESC (U+001B) control code points that pollute the log stream -- and a
         # control code point in a log record is exactly what the fleet
@@ -136,7 +130,7 @@ def configure_logging() -> None:
         # ergonomics without smuggling control chars into machine-read logs.
         processors.append(
             structlog.dev.ConsoleRenderer(
-                colors=sys.stdout.isatty(),
+                colors=sys.stderr.isatty(),
                 exception_formatter=structlog.dev.plain_traceback,
             )
         )
@@ -155,10 +149,10 @@ def configure_logging() -> None:
         cache_logger_on_first_use=False,
     )
 
-    # Configure standard library logging
+    # Log to stderr: on the stdio transport stdout carries the MCP protocol.
     logging.basicConfig(
         format="%(message)s",
-        stream=sys.stdout,
+        stream=sys.stderr,
         level=getattr(logging, settings.logging.level.upper()),
     )
 

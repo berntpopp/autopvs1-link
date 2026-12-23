@@ -56,16 +56,13 @@ class ClientManager:
             async with self._client_lock:
                 if self._client is None:
                     logger.info("Creating new AutoPVS1Client instance")
-                    self._client = AutoPVS1Client()
+                    self._client = AutoPVS1Client(throttle=self._rate_limit)
 
         return self._client
 
     @asynccontextmanager
     async def get_client_context(self) -> AsyncGenerator[AutoPVS1Client]:
-        """Get client instance with rate limiting and proper resource management."""
-        # Implement basic rate limiting to be respectful
-        await self._rate_limit()
-
+        """Get the managed client (which rate-limits its own requests) and log failures."""
         client = await self.get_client()
         try:
             yield client
@@ -136,7 +133,7 @@ async def get_client_manager() -> ClientManager:
 
 
 async def get_managed_client() -> AsyncGenerator[AutoPVS1Client]:
-    """Get managed client dependency for FastAPI with rate limiting."""
+    """Get managed client dependency for FastAPI."""
     client_manager = await get_client_manager()
     async with client_manager.get_client_context() as client:
         yield client

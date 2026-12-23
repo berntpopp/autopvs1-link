@@ -61,6 +61,18 @@ def _from_input_error(exc: MCPInputError) -> MCPError:
     )
 
 
+def _egress_denied() -> MCPError:
+    return _err(
+        "external_egress_disabled",
+        "External variant transfer is disabled by deployment policy.",
+        False,
+        [
+            "Use a deployment with an explicitly approved AutoPVS1 upstream.",
+            "Do not submit patient-derived variants to a public research instance.",
+        ],
+    )
+
+
 async def run_variant_pvs1(
     *,
     genome_build: str,
@@ -88,6 +100,8 @@ async def run_variant_pvs1(
         )
     except MCPInputError as exc:
         return None, [], _from_input_error(exc)
+    except EgressDeniedError:  # the resolver's origin is not allowlisted
+        return None, [], _egress_denied()
     try:
         result = await service_adapters.get_variant(normalized_build, normalized_variant_id)
         data, warnings = present_variant(
@@ -112,15 +126,7 @@ async def run_variant_pvs1(
         return (
             None,
             [],
-            _err(
-                "external_egress_disabled",
-                "External variant transfer is disabled by deployment policy.",
-                False,
-                [
-                    "Use a deployment with an explicitly approved AutoPVS1 upstream.",
-                    "Do not submit patient-derived variants to a public research instance.",
-                ],
-            ),
+            _egress_denied(),
         )
     except httpx.HTTPStatusError as exc:
         code = http_status_error_code(exc.response.status_code)
@@ -220,15 +226,7 @@ async def run_cnv_pvs1(
         return (
             None,
             [],
-            _err(
-                "external_egress_disabled",
-                "External variant transfer is disabled by deployment policy.",
-                False,
-                [
-                    "Use a deployment with an explicitly approved AutoPVS1 upstream.",
-                    "Do not submit patient-derived variants to a public research instance.",
-                ],
-            ),
+            _egress_denied(),
         )
     except httpx.HTTPStatusError as exc:
         code = http_status_error_code(exc.response.status_code)
