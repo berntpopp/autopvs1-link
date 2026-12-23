@@ -6,6 +6,25 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.3.6] - 2026-12-23
+
+### Security
+
+- Removed the `orjson` dependency (known advisory, no fixed release). JSON logs now use the standard library encoder and are valid JSON lines (they were written as `b'...'`).
+- `/metrics` labels requests with the route template. The raw path put queried variants into the metrics and let any caller create unlimited time series.
+
+### Fixed
+
+- The documented delay between AutoPVS1 requests (`AUTOPVS1_LINK_API_RATE_LIMIT_DELAY`) is now applied to every request and retry. The path used by the tools and routes skipped it, so bulk calls hit the upstream without a pause; uncached bulk calls are slower as a result.
+- One rsID or HGVS item in a bulk call no longer aborts the whole call when the Ensembl resolver is not allowlisted; that item reports `external_egress_disabled`.
+- An Ensembl 401, 403 or 408 is reported as resolver unavailable, not as an unknown variant.
+- Logs and the `mcp` command banner go to stderr, so they no longer corrupt the stdio MCP protocol.
+- `max_retries=0` makes one attempt instead of failing with an internal error.
+
+### Changed
+
+- Refreshed the dependency lock and the pinned CodeQL action.
+
 ## [4.3.5] - 2026-12-07
 
 ### Changed

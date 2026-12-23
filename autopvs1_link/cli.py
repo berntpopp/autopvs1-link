@@ -160,7 +160,8 @@ def mcp(
             log_level=settings.logging.level.lower(),
         )
     else:
-        console.print("Starting MCP Server (STDIO transport)...", style="bold blue")
+        # stdout carries the MCP protocol on this transport.
+        Console(stderr=True).print("Starting MCP Server (STDIO transport)...", style="bold blue")
         from autopvs1_link.unified_server import run_mcp_stdio
 
         asyncio.run(run_mcp_stdio())

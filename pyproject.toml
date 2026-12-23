@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "autopvs1-link"
-version = "4.3.5"
+version = "4.3.6"
 description = "A unified server providing REST API and MCP interfaces for autopvs1.bgi.com PVS1 variant data"
 readme = "README.md"
 authors = [
@@ -36,7 +36,6 @@ dependencies = [
     "asgi-correlation-id>=5.0.0,<6.0.0",
     "prometheus-client>=0.26.0,<1.0.0",
     "defusedxml>=0.7.1",
-    "orjson>=3.10.0,<4.0.0",
     "beautifulsoup4>=4.15.0,<5.0.0",
     "lxml>=6.1.3,<7.0.0",
     "rich>=15.0.0,<16.0.0",
